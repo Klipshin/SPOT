@@ -39,15 +39,25 @@ export default function SupabaseProvider({ children }: { children: React.ReactNo
 
     setSupabase(client);
 
+    // Only swap the session object when the signed-in user actually changes
+    // (see the onAuthStateChange comment below).
+    const keepIfSameUser = (next: Session | null) =>
+      setSession((prev) => (prev?.user?.id === next?.user?.id ? prev : next));
+
     client.auth.getSession().then(({ data }: { data: { session: Session | null } }) => {
-      console.log('Session loaded:', !!data.session);
-      setSession(data.session);
+      keepIfSameUser(data.session);
       setIsLoaded(true);
     });
 
-    const { data: listener } = client.auth.onAuthStateChange((_event: any, session: Session | null) => {
-      console.log('Auth state changed:', !!session);
-      setSession(session);
+    // Supabase fires auth events on token refresh (hourly), on INITIAL_SESSION,
+    // and on SIGNED_IN whenever the tab regains focus. Each event carries a new
+    // session object. Replacing it in context re-ran every effect that depends
+    // on `session` (feed reload, notification polling reset, ...), which drove
+    // egress up. Keep the same object while the signed-in user is unchanged.
+    // The Supabase client manages fresh tokens internally, and nothing here
+    // reads session.access_token.
+    const { data: listener } = client.auth.onAuthStateChange((_event: any, next: Session | null) => {
+      keepIfSameUser(next);
     });
 
     return () => {

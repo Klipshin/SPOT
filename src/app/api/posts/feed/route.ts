@@ -48,6 +48,8 @@ export async function GET(request: Request) {
         latitude,
         longitude,
         identification_id,
+        upvotes,
+        downvotes,
         user_profiles!posts_user_id_fkey (
           username,
           profile_picture
@@ -111,21 +113,10 @@ export async function GET(request: Request) {
       })
     );
 
-    // Count votes for each post - OPTIMIZED: using head: true to avoid fetching data
+    // Vote totals come from posts.upvotes/downvotes, which a trigger keeps in
+    // sync with the votes table (migration 0009). No per-post count queries.
     const postsWithVotes = await Promise.all(
       (postsWithIdentifications || []).map(async (post) => {
-        const { count: upvotes } = await supabaseAdmin
-          .from('votes')
-          .select('vote_id', { count: 'exact', head: true })
-          .eq('post_id', post.post_id)
-          .eq('vote_type', 'upvote');
-
-        const { count: downvotes } = await supabaseAdmin
-          .from('votes')
-          .select('vote_id', { count: 'exact', head: true })
-          .eq('post_id', post.post_id)
-          .eq('vote_type', 'downvote');
-
         const { count: commentCount } = await supabaseAdmin
           .from('comments')
           .select('comment_id', { count: 'exact', head: true })
@@ -148,8 +139,8 @@ export async function GET(request: Request) {
 
         return {
           ...post,
-          upvotes: upvotes || 0,
-          downvotes: downvotes || 0,
+          upvotes: post.upvotes || 0,
+          downvotes: post.downvotes || 0,
           commentCount: commentCount || 0,
           flairNames
         };

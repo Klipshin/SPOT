@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient as createServerClient } from '@/src/utils/supabase/server';
 import { createAdminClient } from '@/src/utils/supabase/admin';
+import { invalidMediaRef } from '@/src/utils/mediaRef';
 
 export async function POST(
   request: NextRequest,
@@ -24,6 +25,11 @@ export async function POST(
     // Require either content or media_url
     if ((!content || !content.trim()) && !media_url) {
       return NextResponse.json({ error: 'Comment content or image is required' }, { status: 400 });
+    }
+
+    const mediaError = invalidMediaRef(media_url, 'media_url');
+    if (mediaError) {
+      return NextResponse.json({ error: mediaError }, { status: 400 });
     }
 
     // Use admin client to insert comment

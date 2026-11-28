@@ -4,6 +4,7 @@
 import React, { useState, useRef } from 'react';
 import { X, MapPin, Users, UploadCloud } from 'lucide-react';
 import dynamic from 'next/dynamic';
+import { uploadImage, IMAGE_PRESETS } from '@/src/utils/uploadImage';
 
 // Dynamic import to avoid SSR issues with Leaflet
 const LocationSearch = dynamic(() => import('./LocationSearch'), {
@@ -29,8 +30,12 @@ export default function CreateCommunityModal({
 }: CreateCommunityModalProps) {
   const [communityName, setCommunityName] = useState('');
   const [location, setLocation] = useState('');
+  // bannerImage/profileImage are local previews (object URLs). The files are
+  // uploaded to the community-images bucket on submit.
   const [bannerImage, setBannerImage] = useState<string | null>(null);
   const [profileImage, setProfileImage] = useState<string | null>(null);
+  const [bannerFile, setBannerFile] = useState<File | null>(null);
+  const [profileFile, setProfileFile] = useState<File | null>(null);
   const [isCreating, setIsCreating] = useState(false);
   
   const bannerInputRef = useRef<HTMLInputElement>(null);
@@ -39,22 +44,18 @@ export default function CreateCommunityModal({
   const handleBannerSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setBannerImage(reader.result as string);
-      };
-      reader.readAsDataURL(file);
+      if (bannerImage) URL.revokeObjectURL(bannerImage);
+      setBannerFile(file);
+      setBannerImage(URL.createObjectURL(file));
     }
   };
 
   const handleProfileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setProfileImage(reader.result as string);
-      };
-      reader.readAsDataURL(file);
+      if (profileImage) URL.revokeObjectURL(profileImage);
+      setProfileFile(file);
+      setProfileImage(URL.createObjectURL(file));
     }
   };
 
@@ -63,20 +64,30 @@ export default function CreateCommunityModal({
     
     setIsCreating(true);
     try {
+      const [bannerPath, profilePath] = await Promise.all([
+        bannerFile ? uploadImage('community-images', bannerFile, IMAGE_PRESETS.banner) : undefined,
+        profileFile ? uploadImage('community-images', profileFile, IMAGE_PRESETS.avatar) : undefined,
+      ]);
+
       await onCreate({
         communityName: communityName.trim(),
         location: location.trim(),
-        bannerImage: bannerImage || undefined,
-        profileImage: profileImage || undefined
+        bannerImage: bannerPath,
+        profileImage: profilePath
       });
-      
+
       // Reset form
       setCommunityName('');
       setLocation('');
+      if (bannerImage) URL.revokeObjectURL(bannerImage);
+      if (profileImage) URL.revokeObjectURL(profileImage);
       setBannerImage(null);
       setProfileImage(null);
+      setBannerFile(null);
+      setProfileFile(null);
     } catch (error) {
       console.error('Error creating community:', error);
+      alert(error instanceof Error ? error.message : 'Failed to create community');
     } finally {
       setIsCreating(false);
     }

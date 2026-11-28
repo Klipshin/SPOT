@@ -4,6 +4,7 @@
 import React, { useState, useRef } from 'react';
 import { X, Image as ImageIcon, FileText, MapPin } from 'lucide-react';
 import dynamic from 'next/dynamic';
+import { uploadImage, IMAGE_PRESETS } from '@/src/utils/uploadImage';
 
 // Dynamic import to avoid SSR issues with Leaflet
 const LocationSearch = dynamic(() => import('./LocationSearch'), {
@@ -46,7 +47,10 @@ export default function CreatePostModal({
 }: CreatePostModalProps) {
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
+  // mediaUrl is a local object URL for preview only. mediaFile is uploaded to
+  // Storage on submit, and only the resulting path is sent to the API.
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
+  const [mediaFile, setMediaFile] = useState<File | null>(null);
   const [selectedFlairs, setSelectedFlairs] = useState<string[]>([]);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
@@ -69,11 +73,13 @@ export default function CreatePostModal({
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setMediaUrl(reader.result as string);
-      };
-      reader.readAsDataURL(file);
+      if (!file.type.startsWith('image/')) {
+        alert('Please choose an image file');
+        return;
+      }
+      if (mediaUrl) URL.revokeObjectURL(mediaUrl);
+      setMediaFile(file);
+      setMediaUrl(URL.createObjectURL(file));
     }
   };
 
@@ -98,10 +104,14 @@ export default function CreatePostModal({
     
     setIsCreating(true);
     try {
+      const mediaPath = mediaFile
+        ? await uploadImage('post-media', mediaFile, IMAGE_PRESETS.post)
+        : undefined;
+
       await onCreate({
         title: title.trim(),
         content: content.trim(),
-        mediaUrl: mediaUrl || undefined,
+        mediaUrl: mediaPath,
         flairNames: selectedFlairs.length > 0 ? selectedFlairs : undefined,
         location: location.trim(),
         latitude: coordinates?.lat,
@@ -111,13 +121,16 @@ export default function CreatePostModal({
       // Reset form
       setTitle('');
       setContent('');
+      if (mediaUrl) URL.revokeObjectURL(mediaUrl);
       setMediaUrl(null);
+      setMediaFile(null);
       setSelectedFlairs([]);
       setLocation('');
       setCoordinates(null);
       setShowLocationPicker(false);
     } catch (error) {
       console.error('Error creating post:', error);
+      alert(error instanceof Error ? error.message : 'Failed to create post');
     } finally {
       setIsCreating(false);
     }

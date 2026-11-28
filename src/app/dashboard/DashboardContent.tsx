@@ -20,6 +20,7 @@ import {
   getIdentificationImageUrl,
   getCommentMediaUrl
 } from '@/src/utils/imageUrl';
+import { uploadImage, IMAGE_PRESETS } from '@/src/utils/uploadImage';
 
 // IMPORTANT: Import the useSupabase hook (Assuming its location)
 import { useSupabase } from '@/src/components/providers/SupabaseProvider'; 
@@ -54,6 +55,10 @@ type ClientPost = {
   upvotes: number;
   downvotes: number;
   comments: Comment[];
+  /** Count from the feed API. Shown until the comments are loaded. */
+  commentCount: number;
+  /** Comments load on demand, when the post's comment modal opens. */
+  commentsLoaded?: boolean;
   scientificName: string;
   communityId?: string;
   communityName?: string;
@@ -105,13 +110,16 @@ type PostWithDetails = {
 // --- START: Supabase Data Fetching Hook ---
 function useAllPosts() {
     const { session, isLoaded } = useSupabase();
+    // Depend on the user id, not the session object. A new session object on
+    // token refresh or tab focus must not reload the whole feed.
+    const userId = session?.user?.id;
     const [posts, setPosts] = useState<PostWithDetails[]>([]);
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
 
     // useCallback is used to memoize fetchPosts, ensuring it's not redefined on every render
     const fetchPosts = useCallback(async () => {
-        if (!session) return;
+        if (!userId) return;
         
         setIsLoading(true);
         
@@ -133,12 +141,12 @@ function useAllPosts() {
         }
         
         setIsLoading(false);
-    }, [session]);
+    }, [userId]);
 
     useEffect(() => {
-        if (!isLoaded || !session) return;
+        if (!isLoaded || !userId) return;
         fetchPosts();
-    }, [session, isLoaded, fetchPosts]);
+    }, [userId, isLoaded, fetchPosts]);
 
     return { posts, isLoading, error, fetchPosts };
 }
@@ -254,8 +262,10 @@ useEffect(() => {
   const [isCommentModalOpen, setIsCommentModalOpen] = useState(false);
   const [selectedPostForComment, setSelectedPostForComment] = useState<ClientPost | null>(null);
   const [newCommentText, setNewCommentText] = useState('');
+  // attachedCommentImage is a local preview (object URL). The file is uploaded on submit.
   const [attachedCommentImage, setAttachedCommentImage] = useState<string | null>(null);
-  const [replyingToId, setReplyingToId] = useState<number | null>(null);
+  const [attachedCommentFile, setAttachedCommentFile] = useState<File | null>(null);
+  const [replyingToId, setReplyingToId] = useState<string | number | null>(null);
   const [replyingToUser, setReplyingToUser] = useState<string>('');
   const [isCreateCommunityOpen, setIsCreateCommunityOpen] = useState(false);
   const [isClosingCommunityModal, setIsClosingCommunityModal] = useState(false);
@@ -397,6 +407,8 @@ useEffect(() => {
                   upvotes: p.upvotes || 0, 
                   downvotes: p.downvotes || 0,
                   comments: [],
+                  commentCount: p.commentCount || 0,
+                  commentsLoaded: false,
                   communityId: p.communities?.community_id,
                   communityName: p.communities?.community_name,
                   communityProfilePicture: getCommunityProfilePictureUrl(p.communities?.profile_picture) || undefined,
@@ -411,38 +423,45 @@ useEffect(() => {
               };
           });
           setClientPosts(mappedPosts);
-          
-          // Fetch comments for each post
-          mappedPosts.forEach(async (post) => {
-            try {
-              const response = await fetch(`/api/posts/${post.id}/comments`);
-              if (response.ok) {
-                const { comments } = await response.json();
-                const mappedComments: Comment[] = comments.map((c: any) => ({
-                  id: c.comment_id, // This is a UUID string from the database
-                  user: `@${c.user_profiles?.username || 'user'}`,
-                  userProfilePicture: getProfilePictureUrl(c.user_profiles?.profile_picture) || null,
-                  date: formatTimeAgo(c.created_at),
-                  text: c.content,
-                  image: getCommentMediaUrl(c.media_url) || null,
-                  vote: c.userVote || null,
-                  upvotes: c.upvotes || 0,
-                  downvotes: c.downvotes || 0,
-                  isReply: c.parent_comment_id !== null,
-                  isExpert: c.is_verified || false, // Use is_verified from experts table
-                  userId: c.user_id || '', // Add userId for reporting - ensure it's a string
-                }));
-                
-                setClientPosts(prevPosts => prevPosts.map(p => 
-                  p.id === post.id ? { ...p, comments: mappedComments } : p
-                ));
-              }
-            } catch (error) {
-              console.error(`Error fetching comments for post ${post.id}:`, error);
-            }
-          });
+          // Comments are no longer fetched for every post here (that was 20
+          // extra requests per feed load). loadCommentsForPost runs when a
+          // post's comment modal opens.
       }
   }, [fetchedPosts]);
+
+  // Load one post's comments on demand (called from openCommentModal).
+  const loadCommentsForPost = useCallback(async (postId: string) => {
+    try {
+      const response = await fetch(`/api/posts/${postId}/comments`);
+      if (!response.ok) return;
+      const { comments } = await response.json();
+      const mappedComments: Comment[] = comments.map((c: any) => ({
+        id: c.comment_id, // This is a UUID string from the database
+        user: `@${c.user_profiles?.username || 'user'}`,
+        userProfilePicture: getProfilePictureUrl(c.user_profiles?.profile_picture) || null,
+        date: formatTimeAgo(c.created_at),
+        text: c.content,
+        image: getCommentMediaUrl(c.media_url) || null,
+        vote: c.userVote || null,
+        upvotes: c.upvotes || 0,
+        downvotes: c.downvotes || 0,
+        isReply: c.parent_comment_id !== null,
+        isExpert: c.is_verified || false, // Use is_verified from experts table
+        userId: c.user_id || '', // Add userId for reporting - ensure it's a string
+      }));
+
+      const withComments = (p: ClientPost): ClientPost => ({
+        ...p,
+        comments: mappedComments,
+        commentCount: mappedComments.length,
+        commentsLoaded: true,
+      });
+      setClientPosts(prev => prev.map(p => (p.id === postId ? withComments(p) : p)));
+      setSelectedPostForComment(prev => (prev && prev.id === postId ? withComments(prev) : prev));
+    } catch (error) {
+      console.error(`Error fetching comments for post ${postId}:`, error);
+    }
+  }, []);
 
   // Initialize Leaflet map when location modal opens
   useEffect(() => {
@@ -510,26 +529,37 @@ useEffect(() => {
   // --- Handlers (CRUD Placeholders) ---
   
   // Search handlers
-  const handleSearch = async (query: string) => {
+  // Debounced. Searching used to hit /api/search on every keystroke. Now it
+  // waits until typing pauses, and drops responses for queries that are no
+  // longer the latest.
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestSearchRef = useRef('');
+  const SEARCH_DEBOUNCE_MS = 300;
+
+  const handleSearch = (query: string) => {
     setSearchQuery(query);
-    
-    if (!query || query.length < 1) {
+    latestSearchRef.current = query;
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+
+    if (!query || query.trim().length < 1) {
       setSearchResults({ communities: [], people: [], flairs: [] });
+      setIsSearching(false);
       return;
     }
 
     setIsSearching(true);
-    try {
-      const type = activeTab === 'All' ? 'all' : activeTab.toLowerCase();
-      const response = await fetch(`/api/search?q=${encodeURIComponent(query)}&type=${type}`);
-      const data = await response.json();
-      console.log('Search results for', query, ':', data);
-      setSearchResults(data);
-    } catch (error) {
-      console.error('Search error:', error);
-    } finally {
-      setIsSearching(false);
-    }
+    searchTimerRef.current = setTimeout(async () => {
+      try {
+        const type = activeTab === 'All' ? 'all' : activeTab.toLowerCase();
+        const response = await fetch(`/api/search?q=${encodeURIComponent(query.trim())}&type=${type}`);
+        const data = await response.json();
+        if (latestSearchRef.current === query) setSearchResults(data);
+      } catch (error) {
+        console.error('Search error:', error);
+      } finally {
+        if (latestSearchRef.current === query) setIsSearching(false);
+      }
+    }, SEARCH_DEBOUNCE_MS);
   };
 
   const addToRecentSearches = (query: string) => {
@@ -623,10 +653,11 @@ useEffect(() => {
     if (file) {
       const imageUrl = URL.createObjectURL(file);
       setAttachedCommentImage(imageUrl);
+      setAttachedCommentFile(file);
     }
   };
 
-  const handleReplyClick = (postId: string, commentId: number, username: string) => {
+  const handleReplyClick = (postId: string, commentId: string | number, username: string) => {
     setActivePost(postId);
     setReplyingToId(commentId);
     setReplyingToUser(username);
@@ -746,10 +777,11 @@ useEffect(() => {
     if (!currentUserId) return;
     
     try {
-      console.log('Posting comment to post:', postId);
-      console.log('Comment content:', trimmedContent);
-      console.log('Attached image:', attachedCommentImage);
-      
+      // Upload the attachment to Storage and send only its path.
+      const mediaPath = attachedCommentImage && attachedCommentFile
+        ? await uploadImage('comment-media', attachedCommentFile, IMAGE_PRESETS.comment)
+        : null;
+
       // Call API to post comment
       const response = await fetch(`/api/posts/${postId}/comments`, {
         method: 'POST',
@@ -758,7 +790,7 @@ useEffect(() => {
         },
         body: JSON.stringify({
           content: trimmedContent,
-          media_url: attachedCommentImage,
+          media_url: mediaPath,
           parent_comment_id: replyingToId
         }),
       });
@@ -779,7 +811,7 @@ useEffect(() => {
         userProfilePicture: insertedComment?.user_profiles?.profile_picture || null,
         date: 'Just now', 
         text: insertedComment?.content || newCommentText,
-        image: insertedComment?.media_url || attachedCommentImage,
+        image: getCommentMediaUrl(insertedComment?.media_url) || attachedCommentImage,
         vote: null,
         upvotes: 0,
         downvotes: 0,
@@ -822,7 +854,7 @@ useEffect(() => {
     cancelReply();
     } catch (error) {
       console.error('Error posting comment:', error);
-      alert('An error occurred while posting your comment. Please try again.');
+      alert(error instanceof Error ? error.message : 'An error occurred while posting your comment. Please try again.');
     }
   };
 
@@ -919,7 +951,7 @@ useEffect(() => {
   };
 
   // ===== HANDLER FOR COMMENT VOTES =====
-  const handleCommentVote = async (postId: string, commentId: number, type: 'up' | 'down') => {
+  const handleCommentVote = async (postId: string, commentId: string | number, type: 'up' | 'down') => {
     if (!currentUserId) return;
 
     // Find current comment state
@@ -1004,6 +1036,7 @@ useEffect(() => {
     setSelectedPostForComment(post);
     setIsCommentModalOpen(true);
     setActivePost(post.id);
+    if (!post.commentsLoaded) loadCommentsForPost(post.id);
   };
 
   const closeCommentModal = () => {
@@ -1957,7 +1990,7 @@ useEffect(() => {
                               >
                                   <MessageCircle className="w-6 h-6 text-[#0057FF] -scale-x-100 stroke-[2.5]" />
                                   <span className={`font-bold text-sm ${isDarkMode ? "text-white" : "text-gray-700"}`}>
-                                      {post.comments.length}
+                                      {post.commentsLoaded ? post.comments.length : post.commentCount}
                                   </span>
                               </button>
                               </div>
@@ -2083,7 +2116,7 @@ useEffect(() => {
                 isDarkMode ? 'text-white' : 'text-gray-900'
               }`}>
                 <MessageCircle className="w-5 h-5 text-[#0057FF] -scale-x-100 stroke-[2.5]" />
-                Comments ({selectedPostForComment.comments.length})
+                Comments ({selectedPostForComment.commentsLoaded ? selectedPostForComment.comments.length : selectedPostForComment.commentCount})
               </h3>
               <button 
                 onClick={closeCommentModal}
@@ -2120,7 +2153,11 @@ useEffect(() => {
 
               {/* Comments List */}
               <div className="space-y-4">
-                {selectedPostForComment.comments.length === 0 ? (
+                {!selectedPostForComment.commentsLoaded && selectedPostForComment.commentCount > 0 ? (
+                  <div className={`text-center py-4 ${
+                    isDarkMode ? 'text-gray-400' : 'text-gray-500'
+                  }`}>Loading comments…</div>
+                ) : selectedPostForComment.comments.length === 0 ? (
                   <div className={`text-center py-4 ${
                     isDarkMode ? 'text-gray-400' : 'text-gray-500'
                   }`}>Be the first to comment!</div>

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@/src/utils/supabase/server';
 import { createAdminClient } from '@/src/utils/supabase/admin';
+import { invalidMediaRef } from '@/src/utils/mediaRef';
 
 export async function POST(
   request: Request,
@@ -70,6 +71,11 @@ export async function POST(
       safety_level,
       validation_notes
     } = body;
+
+    const mediaError = invalidMediaRef(image_url, 'image_url');
+    if (mediaError) {
+      return NextResponse.json({ error: mediaError }, { status: 400 });
+    }
 
     // Get the post to find its identification_id
     const { data: post, error: postError } = await supabaseAdmin

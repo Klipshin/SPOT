@@ -3,6 +3,7 @@
 import React, { useState, useRef, useEffect } from "react";
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/src/utils/supabase/client'; // Make sure this path matches your project
+import { compressImage, IMAGE_PRESETS } from '@/src/utils/uploadImage';
 import dynamic from 'next/dynamic';
 import { 
   getProfilePictureUrl, 
@@ -182,13 +183,18 @@ export const AiChatLoggedIn = (): React.ReactElement => {
   // --- 2. HELPER: UPLOAD IMAGE TO SUPABASE ---
   const uploadImage = async (file: File): Promise<string | null> => {
     try {
-      const fileExt = file.name.split('.').pop();
+      // Shrink camera photos before storing them. Chat history re-downloads
+      // these images every time it is opened.
+      const blob = await compressImage(file, IMAGE_PRESETS.chat);
+      const fileExt = blob === file
+        ? file.name.split('.').pop()
+        : (blob.type === 'image/webp' ? 'webp' : 'jpg');
       const fileName = `${Date.now()}-${Math.random().toString(36).substring(2)}.${fileExt}`;
       const filePath = `${fileName}`;
 
       const { error: uploadError } = await supabase.storage
         .from('chat-images')
-        .upload(filePath, file);
+        .upload(filePath, blob, { cacheControl: '31536000', contentType: blob.type || file.type });
 
       if (uploadError) {
         console.error('Error uploading image:', uploadError);
@@ -394,7 +400,8 @@ export const AiChatLoggedIn = (): React.ReactElement => {
           communityId: selectedCommunityId,
           title: postTitle,
           content: postContent,
-          mediaUrl: selectedMessageToPost?.image || null,
+          // Only a stored image URL. A local data:/blob: preview (failed upload) is never posted.
+          mediaUrl: selectedMessageToPost?.image?.startsWith('http') ? selectedMessageToPost.image : null,
           flairNames: selectedFlairs.length > 0 ? selectedFlairs : undefined,
           location: postLocation,
           latitude: postCoordinates?.lat,
@@ -450,7 +457,8 @@ export const AiChatLoggedIn = (): React.ReactElement => {
     setMessages((prev) => [...prev, userMessage]);
 
     // Save User Message to DB
-    saveToHistory('user', "Please identify this species", null, displayImage);
+    // Persist only the Storage URL, never the local base64 preview.
+    saveToHistory('user', "Please identify this species", null, publicUrl || undefined);
 
     try {
       const formData = new FormData();

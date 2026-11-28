@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@/src/utils/supabase/server';
 import { createAdminClient } from '@/src/utils/supabase/admin';
+import { invalidMediaRef } from '@/src/utils/mediaRef';
 
 export async function POST(request: Request) {
   try {
@@ -24,6 +25,11 @@ export async function POST(request: Request) {
         { error: 'Missing required fields' },
         { status: 400 }
       );
+    }
+
+    const mediaError = invalidMediaRef(mediaUrl, 'mediaUrl');
+    if (mediaError) {
+      return NextResponse.json({ error: mediaError }, { status: 400 });
     }
 
     if (!location) {

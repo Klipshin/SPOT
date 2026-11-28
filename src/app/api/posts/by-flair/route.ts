@@ -74,6 +74,8 @@ export async function GET(request: Request) {
         content,
         media_url,
         created_at,
+        upvotes,
+        downvotes,
         user_profiles!posts_user_id_fkey (
           username,
           profile_picture
@@ -96,21 +98,10 @@ export async function GET(request: Request) {
       .order('created_at', { ascending: false })
       .limit(50);
 
-    // Add vote counts and flairs
+    // Add comment counts and flairs. Vote totals come from posts.upvotes/
+    // downvotes, which a trigger keeps in sync (migration 0009).
     const postsWithDetails = await Promise.all(
       (posts || []).map(async (post) => {
-        const { count: upvotes } = await supabaseAdmin
-          .from('votes')
-          .select('*', { count: 'exact', head: true })
-          .eq('post_id', post.post_id)
-          .eq('vote_type', 'upvote');
-
-        const { count: downvotes } = await supabaseAdmin
-          .from('votes')
-          .select('*', { count: 'exact', head: true })
-          .eq('post_id', post.post_id)
-          .eq('vote_type', 'downvote');
-
         const { count: commentCount } = await supabaseAdmin
           .from('comments')
           .select('*', { count: 'exact', head: true })
@@ -132,8 +123,8 @@ export async function GET(request: Request) {
 
         return {
           ...post,
-          upvotes: upvotes || 0,
-          downvotes: downvotes || 0,
+          upvotes: post.upvotes || 0,
+          downvotes: post.downvotes || 0,
           commentCount: commentCount || 0,
           flairNames
         };

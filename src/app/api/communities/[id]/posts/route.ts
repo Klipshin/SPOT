@@ -24,6 +24,8 @@ export async function GET(
         location,
         latitude,
         longitude,
+        upvotes,
+        downvotes,
         user_profiles (
           username,
           profile_picture,
@@ -42,16 +44,12 @@ export async function GET(
       );
     }
 
-    // Get vote counts for each post
+    // Vote totals come from posts.upvotes/downvotes, which a trigger keeps in
+    // sync (migration 0009). This used to download every vote row per post.
     const postsWithVotes = await Promise.all(
       (posts || []).map(async (post) => {
-        const { data: votes } = await supabaseAdmin
-          .from('votes')
-          .select('vote_type')
-          .eq('post_id', post.post_id);
-
-        const upvotes = votes?.filter(v => v.vote_type === 'upvote').length || 0;
-        const downvotes = votes?.filter(v => v.vote_type === 'downvote').length || 0;
+        const upvotes = post.upvotes || 0;
+        const downvotes = post.downvotes || 0;
 
         // Get comment count
         const { count: commentCount } = await supabaseAdmin
