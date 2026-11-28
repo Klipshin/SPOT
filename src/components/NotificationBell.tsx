@@ -49,19 +49,23 @@ export default function NotificationBell({ isDarkMode = false }: { isDarkMode?: 
     try {
       const userId = session.user.id;
 
-      // Get user's posts
+      // The user's recent posts and comments. Capped so each poll stays small
+      // and the .in() filters below stay a reasonable size.
       const { data: userPosts } = await supabase
         .from('posts')
         .select('post_id')
-        .eq('user_id', userId);
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+        .limit(100);
 
       const postIds = userPosts?.map(p => p.post_id) || [];
 
-      // Get user's comments
       const { data: userComments } = await supabase
         .from('comments')
         .select('comment_id')
-        .eq('user_id', userId);
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+        .limit(100);
 
       const commentIds = userComments?.map(c => c.comment_id) || [];
 
@@ -213,17 +217,38 @@ export default function NotificationBell({ isDarkMode = false }: { isDarkMode?: 
     }
   };
 
-  // Initial fetch and polling
+  // Initial fetch and polling.
+  // Polling runs only while the tab is visible, and it refreshes once when the
+  // user comes back. Background tabs used to poll forever (about 2,900
+  // requests per tab per day). Keyed on the user id, not the session object,
+  // so token refreshes don't restart it.
+  const userId = session?.user?.id;
   useEffect(() => {
-    if (!supabase || !session?.user?.id) return;
+    if (!supabase || !userId) return;
 
-    fetchNotifications();
+    const POLL_MS = 60_000;
+    let interval: ReturnType<typeof setInterval> | null = null;
 
-    // Poll every 30 seconds for new notifications
-    const interval = setInterval(fetchNotifications, 30000);
+    const start = () => {
+      if (interval) return;
+      fetchNotifications();
+      interval = setInterval(fetchNotifications, POLL_MS);
+    };
+    const stop = () => {
+      if (interval) clearInterval(interval);
+      interval = null;
+    };
+    const onVisibility = () => (document.hidden ? stop() : start());
 
-    return () => clearInterval(interval);
-  }, [supabase, session]);
+    if (!document.hidden) start();
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      stop();
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [supabase, userId]);
 
   // Close dropdown when clicking outside
   useEffect(() => {

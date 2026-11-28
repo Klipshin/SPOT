@@ -10,6 +10,7 @@ import CreatePostModal from '@/src/components/CreatePostModal';
 import ReportModal from '@/src/components/ReportModal';
 import VerifySpeciesModal from '@/src/components/VerifySpeciesModal';
 import { createClient } from '@/src/utils/supabase/client';
+import { uploadImage, IMAGE_PRESETS } from '@/src/utils/uploadImage';
 import { useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import ProtectedRoute from '@/src/components/ProtectedRoute';
@@ -719,8 +720,10 @@ function ModeratorPageContent({ communityId }: { communityId: string }) {
 
   // Comment Input State
   const [newCommentText, setNewCommentText] = useState('');
+  // attachedCommentImage is a local preview (object URL). The file is uploaded on submit.
   const [attachedCommentImage, setAttachedCommentImage] = useState<string | null>(null);
-  const [replyingToId, setReplyingToId] = useState<number | null>(null);
+  const [attachedCommentFile, setAttachedCommentFile] = useState<File | null>(null);
+  const [replyingToId, setReplyingToId] = useState<string | number | null>(null);
   const [replyingToUser, setReplyingToUser] = useState<string>('');
   const [activePostId, setActivePostId] = useState<string | null>(null);
   const commentFileInputRef = useRef<HTMLInputElement>(null);
@@ -835,6 +838,11 @@ function ModeratorPageContent({ communityId }: { communityId: string }) {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) return;
 
+      // Upload the attachment to Storage and send only its path.
+      const mediaPath = attachedCommentImage && attachedCommentFile
+        ? await uploadImage('comment-media', attachedCommentFile, IMAGE_PRESETS.comment)
+        : null;
+
       // Call API to post comment
       const response = await fetch(`/api/posts/${postId}/comments`, {
         method: 'POST',
@@ -843,7 +851,7 @@ function ModeratorPageContent({ communityId }: { communityId: string }) {
         },
         body: JSON.stringify({
           content: trimmedContent,
-          media_url: attachedCommentImage,
+          media_url: mediaPath,
           parent_comment_id: replyingToId
         }),
       });
@@ -901,7 +909,7 @@ function ModeratorPageContent({ communityId }: { communityId: string }) {
       setActivePostId(null);
     } catch (error) {
       console.error('Error posting comment:', error);
-      alert('An error occurred while posting your comment. Please try again.');
+      alert(error instanceof Error ? error.message : 'An error occurred while posting your comment. Please try again.');
     }
   };
 
@@ -1140,7 +1148,7 @@ function ModeratorPageContent({ communityId }: { communityId: string }) {
     }
   };
 
-  const handleCommentVote = async (postId: string, commentId: number, direction: 'up' | 'down') => {
+  const handleCommentVote = async (postId: string, commentId: string | number, direction: 'up' | 'down') => {
     let currentComment: Comment | undefined;
     const currentPost = posts.find(p => p.id === postId);
     if (currentPost) {
@@ -1204,7 +1212,7 @@ function ModeratorPageContent({ communityId }: { communityId: string }) {
     }
   };
 
-  const handleReplyClick = (postId: string, commentId: number, username: string) => {
+  const handleReplyClick = (postId: string, commentId: string | number, username: string) => {
     setActivePostId(postId);
     setReplyingToId(commentId);
     setReplyingToUser(username);
@@ -1249,6 +1257,7 @@ function ModeratorPageContent({ communityId }: { communityId: string }) {
     if (file) {
       const imageUrl = URL.createObjectURL(file);
       setAttachedCommentImage(imageUrl);
+      setAttachedCommentFile(file);
     }
   };
 

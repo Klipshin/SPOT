@@ -1,5 +1,6 @@
 import { createClient } from "../utils/supabase/client";
 import { Expert, Profile, Community, Post, Comment, Vote } from "../utils/supabase/models";
+import { compressImage, IMAGE_PRESETS } from "../utils/uploadImage";
 
 // Helper function to get supabase client (lazy initialization)
 const getSupabase = () => createClient();
@@ -46,14 +47,19 @@ export const profileService = {
             throw new Error('File size must be less than 5MB');
         }
 
-        const fileExt = file.name.split('.').pop();
+        // Avatars render on every post and comment, so shrink them before upload.
+        const blob = await compressImage(file, IMAGE_PRESETS.avatar);
+        const fileExt = blob === file
+            ? file.name.split('.').pop()
+            : (blob.type === 'image/webp' ? 'webp' : 'jpg');
         const timestamp = Date.now();
         const filePath = `${userId}/${timestamp}.${fileExt}`;
 
         const { error: uploadError } = await supabase.storage
             .from('profile-pictures')
-            .upload(filePath, file, {
-                cacheControl: '3600',
+            .upload(filePath, blob, {
+                cacheControl: '31536000', // unique path per upload, so it can be cached for a year
+                contentType: blob.type || file.type,
                 upsert: false
             });
 

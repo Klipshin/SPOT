@@ -7,6 +7,7 @@ import { createClient } from '@/src/utils/supabase/client';
 import { useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import { getProfilePictureUrl } from '@/src/utils/imageUrl';
+import { uploadImage, IMAGE_PRESETS } from '@/src/utils/uploadImage';
 import ProtectedRoute from '@/src/components/ProtectedRoute';
 import NotificationBell from '@/src/components/NotificationBell';
 
@@ -32,7 +33,10 @@ export default function ProfilePage() {
     }
   }, [isDarkMode]);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
+  // profileImage is what's displayed (public URL or local preview). A newly
+  // picked file is uploaded to the profile-pictures bucket on save.
   const [profileImage, setProfileImage] = useState<string | null>(null);
+  const [profileImageFile, setProfileImageFile] = useState<File | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
@@ -137,11 +141,12 @@ export default function ProfilePage() {
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
   const file = event.target.files?.[0];
   if (file) {
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      setProfileImage(reader.result as string);
-    };
-    reader.readAsDataURL(file);
+    if (!file.type.startsWith('image/')) {
+      alert('Please choose an image file');
+      return;
+    }
+    setProfileImageFile(file);
+    setProfileImage(URL.createObjectURL(file));
   }
 };
 
@@ -154,14 +159,20 @@ export default function ProfilePage() {
         return;
       }
 
+      const updates: Record<string, string> = {
+        username: formData.username,
+        name: formData.name,
+        location: formData.location,
+      };
+      // Only touch profile_picture when a new file was picked, and store the
+      // storage path, never the image itself.
+      if (profileImageFile) {
+        updates.profile_picture = await uploadImage('profile-pictures', profileImageFile, IMAGE_PRESETS.avatar);
+      }
+
       const { error } = await supabase
         .from('user_profiles')
-        .update({
-          username: formData.username,
-          name: formData.name,
-          location: formData.location,
-          profile_picture: profileImage,
-        })
+        .update(updates)
         .eq('user_id', user.id);
 
       // If user is an expert, update occupation in experts table
@@ -173,6 +184,7 @@ export default function ProfilePage() {
       }
 
       if (error) throw error;
+      setProfileImageFile(null);
 
       // Show success modal
       setShowSuccessModal(true);

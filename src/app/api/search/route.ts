@@ -17,7 +17,7 @@ export async function GET(request: Request) {
     }
 
     const { searchParams } = new URL(request.url);
-    const query = searchParams.get('q') || '';
+    const query = (searchParams.get('q') || '').trim().slice(0, 100);
     const type = searchParams.get('type') || 'all'; // all, communities, people, flairs
 
     console.log('Search API called with query:', query, 'type:', type);
@@ -37,8 +37,11 @@ export async function GET(request: Request) {
     if (type === 'all' || type === 'communities') {
       const { data: communities, error: commError } = await supabaseAdmin
         .from('communities')
-        .select('community_id, community_name, profile_picture, banner_image')
-        .ilike('community_name', `%${query}%`);
+        // No banner_image: search results don't show it. Capped like the other lists.
+        .select('community_id, community_name, profile_picture')
+        .ilike('community_name', `%${query}%`)
+        .order('member_count', { ascending: false })
+        .limit(10);
 
       console.log('Communities search result for', query, ':', communities, 'error:', commError);
       results.communities = communities || [];
